@@ -31,7 +31,8 @@ Upstream attaches no files to its releases, so there are none here either.
 
 - every workflow of the repository but its own is turned off first:
   upstream's workflows build, sign and publish with secrets that are not
-  here, and would only fail;
+  here, and would only fail. The repository allows local actions only
+  besides, so one that is not turned off yet cannot start anything;
 - upstream's branches and tags are fetched and pushed here **without
   force**. A branch upstream rewrote, or a tag it moved, is refused, and the
   job opens an issue instead: the history already here stays as it was, so
@@ -43,12 +44,17 @@ token a workflow runs with may not write workflow files. The job opens an
 issue, and the push is made by hand, by someone whose token may:
 
 ```
+gh api -X PUT repos/franckferman/Harden-Windows-Security/actions/permissions -F enabled=false
 git clone --bare https://github.com/HotCakeX/Harden-Windows-Security.git hc
 cd hc
 git push https://github.com/franckferman/Harden-Windows-Security.git 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+gh api -X PUT repos/franckferman/Harden-Windows-Security/actions/permissions -F enabled=true -f allowed_actions=local_only
+gh workflow run sync.yml -R franckferman/Harden-Windows-Security
 ```
 
-Without force, as the job does. Until then the branch is behind, and every
+Without force, as the job does. Actions are off during the push, so that
+upstream's workflows do not run on it; the last line turns off the ones it
+brought. Until then the branch is behind, and every
 tag already here is unaffected.
 
 ## Removal or credit requests
