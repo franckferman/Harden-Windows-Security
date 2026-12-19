@@ -1,0 +1,97 @@
+name: Sync
+
+# Keeps this mirror of HotCakeX/Harden-Windows-Security, as README.md says:
+#   - every other workflow of the repository turned off: upstream's need its
+#     secrets and would only fail here;
+#   - upstream's branches and tags pushed here without force, so a branch
+#     upstream rewrote or a tag it moved is refused, not mirrored. A push
+#     that changes upstream's workflow files is refused as well: the token
+#     of a workflow may not write them, and README.md says how to push it
+#     by hand.
+# Anything refused opens an issue, or comments on the one still open.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+env:
+  UPSTREAM: HotCakeX/Harden-Windows-Security
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Turn off every other workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/workflows" --paginate --jq '.workflows[] | select(.path != ".github/workflows/sync.yml" and .state == "active") | .id' |
+          while read -r id; do gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/disable"; done
+
+      - name: Fetch upstream
+        run: |
+          git init -q work
+          cd work
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git remote add mirror "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch -q --no-tags upstream '+refs/heads/*:refs/remotes/upstream/*'
+          git fetch -q upstream '+refs/tags/*:refs/tags/*'
+          git fetch -q --no-tags mirror '+refs/heads/*:refs/remotes/mirror/*' '+refs/tags/*:refs/mirror-tags/*'
+
+      # No force: a push that is not a fast-forward, or a tag that already
+      # points elsewhere here, is refused by the server and reported, with
+      # the reason the server gave.
+      - name: Push branches and tags, without force
+        run: |
+          cd work
+          : > "$RUNNER_TEMP/refused.txt"
+          for ref in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/upstream); do
+            [ "$ref" = HEAD ] && continue
+            [ "$ref" = mirror ] && { echo "upstream branch 'mirror' not mirrored: the name is this mirror's own" >> "$RUNNER_TEMP/refused.txt"; continue; }
+            [ "$(git rev-parse "refs/remotes/upstream/$ref")" = "$(git rev-parse -q --verify "refs/remotes/mirror/$ref")" ] && continue
+            if ! out=$(git push -q mirror "refs/remotes/upstream/$ref:refs/heads/$ref" 2>&1); then
+              if echo "$out" | grep -qi 'workflow'; then why='upstream changed its workflow files, which the token of this job may not push: push by hand, README.md says how'
+              else why="refused: upstream's history no longer contains what is mirrored here"; fi
+              echo "branch \`$ref\`: $why" >> "$RUNNER_TEMP/refused.txt"
+            fi
+          done
+          for tag in $(git tag); do
+            here=$(git rev-parse -q --verify "refs/mirror-tags/$tag^{}" || true)
+            if [ -n "$here" ]; then
+              [ "$(git rev-parse "refs/tags/$tag^{}")" = "$here" ] ||
+                echo "tag \`$tag\`: refused, it points somewhere else upstream now" >> "$RUNNER_TEMP/refused.txt"
+              continue
+            fi
+            if ! out=$(git push -q mirror "refs/tags/$tag:refs/tags/$tag" 2>&1); then
+              if echo "$out" | grep -qi 'workflow'; then echo "tag \`$tag\`: brings a change to upstream's workflow files: push by hand, README.md says how" >> "$RUNNER_TEMP/refused.txt"
+              else echo "tag \`$tag\`: refused ($out)" >> "$RUNNER_TEMP/refused.txt"; fi
+            fi
+          done
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s "$RUNNER_TEMP/refused.txt" ] || exit 0
+          {
+            echo "The sync of ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} left these out:"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/refused.txt"
+            echo
+            echo 'What is mirrored here is unchanged. Look at what changed upstream before doing anything by hand.'
+          } > "$RUNNER_TEMP/issue.md"
+          title='Upstream changed what is mirrored, or a push needs doing by hand'
+          n=$(gh issue list -R "${{ github.repository }}" --state open --search "in:title \"$title\"" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -n "$n" ]; then gh issue comment "$n" -R "${{ github.repository }}" --body-file "$RUNNER_TEMP/issue.md"
+          else gh issue create -R "${{ github.repository }}" --title "$title" --body-file "$RUNNER_TEMP/issue.md"; fi
+          exit 1
