@@ -17,45 +17,39 @@ a second source, not a trusted one.
 
 ## What is here
 
-| Branch or tag | What it is |
+| What | What it is |
 |---|---|
-| `mirror`, the default branch | this README and the workflow that keeps the mirror |
-| `main` and the other branches | upstream's, as they are |
-| the tags, `HardenSystemSecurity-v1.0.115.0` and others | upstream's tags; `https://github.com/franckferman/Harden-Windows-Security/archive/refs/tags/<tag>.zip` is the same archive, byte for byte, as upstream's |
+| the releases `archive-<tag>` | for each Harden System Security tag upstream from `HardenSystemSecurity-v1.0.115.0` on, the archive GitHub makes of the tag, attached unchanged, its SHA256 in the release notes: `https://github.com/franckferman/Harden-Windows-Security/releases/download/archive-<tag>/Harden-Windows-Security-<tag>.zip` |
+| `mirror`, the default branch | this README and the workflow that keeps the releases |
+| `main`, `test` and the tags without `archive-` | upstream's branches and tags as they were on 2026-12-19, kept as they are and no longer updated |
 
-Upstream attaches no files to its releases, so there are none here either.
+The archive holds the whole source of a version, Harden System Security and
+AppControl Manager both, which is what rebuilding needs. Upstream attaches
+no files to its own releases.
+
+The git tag of a release `archive-<tag>` points to the `mirror` branch, not
+to upstream's code: GitHub needs a tag for a release. Its own source archive
+is this README; the file to take is the one attached.
 
 ## How it is kept
 
 `.github/workflows/sync.yml` runs every day and when started by hand:
 
-- every workflow of the repository but its own is turned off first:
-  upstream's workflows build, sign and publish with secrets that are not
-  here, and would only fail. The repository allows local actions only
-  besides, so one that is not turned off yet cannot start anything;
-- upstream's branches and tags are fetched and pushed here **without
-  force**. A branch upstream rewrote, or a tag it moved, is refused, and the
-  job opens an issue instead: the history already here stays as it was, so
-  a change upstream cannot quietly replace what was mirrored. A branch or tag
-  deleted upstream is kept here.
+- every workflow of the repository but its own is turned off first: the old
+  branches hold upstream's workflows, which build, sign and publish with
+  secrets that are not here. The repository allows local actions only
+  besides;
+- for each upstream tag `HardenSystemSecurity-v*` without its release here,
+  the archive of the tag is downloaded twice, attached when both downloads
+  give the same bytes, and its SHA256 written in the notes. A release here
+  is never replaced: a tag upstream moved later does not change it.
+- a tag that cannot be archived opens an issue, or comments on the one
+  still open.
 
-A push that brings a change to upstream's own workflows is refused too: the
-token a workflow runs with may not write workflow files. The job opens an
-issue, and the push is made by hand, by someone whose token may:
-
-```
-gh api -X PUT repos/franckferman/Harden-Windows-Security/actions/permissions -F enabled=false
-git clone --bare https://github.com/HotCakeX/Harden-Windows-Security.git hc
-cd hc
-git push https://github.com/franckferman/Harden-Windows-Security.git 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
-gh api -X PUT repos/franckferman/Harden-Windows-Security/actions/permissions -F enabled=true -f allowed_actions=local_only
-gh workflow run sync.yml -R franckferman/Harden-Windows-Security
-```
-
-Without force, as the job does. Actions are off during the push, so that
-upstream's workflows do not run on it; the last line turns off the ones it
-brought. Until then the branch is behind, and every
-tag already here is unaffected.
+Nothing of upstream's history is pushed, so the token the workflow runs
+with is enough, and nothing has to be done by hand: GitHub forbids that
+token to push changes to workflow files, which upstream's commits often
+make, and mirroring the history would need a push by hand for each of them.
 
 ## Removal or credit requests
 
